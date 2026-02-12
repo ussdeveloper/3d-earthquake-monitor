@@ -1,0 +1,1663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Real-time 3D visualization of global earthquakes. Interactive globe, live earthquake data from USGS, and detailed magnitude information." />
+  <title>Earthquake Monitor 3D</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; background: #000; color: #fff; }
+    #container { position: relative; width: 100vw; height: 100vh; }
+    #canvas-container { position: absolute; inset: 0; z-index: 1; }
+
+    #ui-overlay { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+    #ui-overlay > * { pointer-events: auto; }
+
+    #top-menu {
+      position: absolute; top: 0; left: 0; right: 0; height: 32px;
+      background: #2d2d30;
+      border-bottom: 1px solid #3c3c3c;
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      z-index: 30;
+    }
+
+    .win-menubar {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      user-select: none;
+      position: relative;
+      color: #cccccc;
+      font-size: 12px;
+    }
+
+    .menu-root { position: relative; }
+
+    .menu-item {
+      border: 1px solid transparent;
+      border-radius: 2px;
+      background: transparent;
+      color: #cccccc;
+      font-size: 12px;
+      padding: 4px 10px;
+      cursor: pointer;
+      min-height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .menu-item:hover,
+    .menu-root.open > .menu-item,
+    .menu-item.active {
+      background: #3e3e42;
+      border-color: #5a5a5a;
+    }
+    .menu-item[disabled] { opacity: 0.55; cursor: not-allowed; }
+
+    .menu-dropdown {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      min-width: 270px;
+      margin-top: 2px;
+      padding: 6px;
+      background: #252526;
+      border: 1px solid #3c3c3c;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.35);
+      display: none;
+      z-index: 45;
+    }
+    .menu-root.open > .menu-dropdown { display: block; }
+
+    .menu-section {
+      padding: 4px;
+      border-bottom: 1px solid #3a3a3a;
+    }
+    .menu-section:last-child { border-bottom: none; }
+    .menu-section-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: #8b949e;
+      margin-bottom: 4px;
+    }
+
+    .menu-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    #map-toggle.compact { background: transparent; border: none; padding: 0; display:flex; gap:4px; }
+    #map-toggle.compact .toggle-btn { min-width: 36px; }
+
+    .toggle-btn,
+    .tex-btn {
+      background: #3c3c3c;
+      border: 1px solid #5a5a5a;
+      color: #d4d4d4;
+      padding: 4px 8px;
+      border-radius: 2px;
+      cursor: pointer;
+      transition: all 0.12s;
+      font-size: 11px;
+      min-height: 24px;
+    }
+    .toggle-btn:hover,
+    .tex-btn:hover { border-color: #007acc; background: #444; }
+    .toggle-btn.active,
+    .tex-btn.active { background: #094771; border-color: #0e639c; color: #ffffff; }
+    .toggle-btn[disabled] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+    .tex-btn.small { padding:4px 6px; font-size:11px; min-width: 24px; }
+
+    #header {
+      position: absolute; top: 36px; left: 0; right: 0;
+      padding: 12px 20px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 100%);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    #header h1 {
+      font-size: 18px; font-weight: 400; letter-spacing: 1px;
+      background: linear-gradient(90deg, #00d4ff, #0099cc);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    #header .stats { display:flex; gap: 20px; font-size: 13px; }
+    .stat-value { font-size: 20px; font-weight: bold; color: #00d4ff; }
+
+    #earthquake-panel {
+      position: absolute; bottom: 20px; right: 20px; top: auto;
+      width: 360px; max-height: calc(100vh - 120px);
+      background: rgba(0,0,0,0.9);
+      border: 1px solid #333; border-radius: 8px;
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    #panel-header { padding: 10px 12px; background: rgba(0, 212, 255, 0.1); border-bottom: 1px solid #333; }
+    #panel-header h2 { font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 1px; color: #00d4ff; }
+    #earthquake-list {
+      overflow-y: auto;
+      max-height: 360px;
+      padding: 6px;
+      display: grid;
+      grid-auto-rows: minmax(42px, auto);
+      gap: 4px;
+    }
+    .earthquake-item {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      column-gap: 6px;
+      padding: 6px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(120,140,160,0.18);
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.16s;
+    }
+    .earthquake-item:hover { background: rgba(255,255,255,0.1); border-color: rgba(0, 212, 255, 0.35); }
+    .earthquake-item.selected {
+      background: rgba(0, 122, 204, 0.22);
+      border-color: rgba(0, 160, 255, 0.75);
+      box-shadow: inset 0 0 0 1px rgba(0, 170, 255, 0.45), 0 0 12px rgba(0, 170, 255, 0.22);
+    }
+
+    .eq-magnitude { display: inline-flex; align-items:center; justify-content:center; min-width:34px; padding: 1px 6px; border-radius: 4px; font-weight: bold; font-size: 11px; }
+    .eq-magnitude.low { background: #4CAF50; }
+    .eq-magnitude.medium { background: #FF9800; }
+    .eq-magnitude.high { background: #F44336; }
+    .eq-magnitude.extreme { background: #9C27B0; }
+    .eq-location { font-size: 11px; color: #ccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eq-time { font-size: 10px; color: #888; text-align: right; }
+
+    #legend { position: absolute; bottom: 20px; left: 20px; background: rgba(0,0,0,0.9); border: 1px solid #333; border-radius: 8px; padding: 15px; }
+    #legend h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; color: #888; }
+    .legend-item { display:flex; align-items:center; margin: 8px 0; font-size: 12px; }
+    .legend-color { width: 20px; height: 20px; border-radius: 50%; margin-right: 10px; box-shadow: 0 0 10px currentColor; }
+
+    #info-panel { position: absolute; bottom: 20px; right: 20px; background: rgba(0,0,0,0.9); border: 1px solid #333; border-radius: 8px; padding: 15px; max-width: 320px; display:none; }
+    #info-panel h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; color: #00d4ff; }
+    #info-panel p { font-size: 12px; line-height: 1.6; color: #aaa; }
+    .controls-info { margin-top: 10px; padding-top: 10px; border-top: 1px solid #333; }
+    .control-key { display:inline-block; padding:2px 8px; background:#333; border-radius:3px; font-size:11px; margin-right:5px; }
+
+    #tooltip { position:absolute; background: rgba(0,0,0,0.95); border: 1px solid #00d4ff; border-radius: 8px; padding: 15px; pointer-events:none; opacity:0; transition: opacity 0.2s; z-index: 100; min-width: 250px; box-shadow: 0 0 20px rgba(0,212,255,0.3); }
+    #tooltip.visible { opacity: 1; }
+    #tooltip h3 { color:#00d4ff; font-size:16px; margin-bottom:10px; border-bottom:1px solid #333; padding-bottom:8px; }
+    .tooltip-row { display:flex; justify-content: space-between; margin: 6px 0; font-size: 13px; }
+    .tooltip-label { color: #888; }
+    .tooltip-value { color: #fff; font-weight: 500; }
+
+    #country-label {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(11, 18, 24, 0.42);
+      border: 1px solid rgba(170, 220, 255, 0.36);
+      color: rgba(230, 245, 255, 0.92);
+      font-size: 11px;
+      letter-spacing: 0.4px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+      z-index: 90;
+      text-shadow: 0 0 8px rgba(120, 200, 255, 0.35);
+      backdrop-filter: blur(2px);
+      white-space: nowrap;
+    }
+    #country-label.visible { opacity: 1; }
+
+    #loading { position:absolute; inset:0; background:#000; display:flex; flex-direction:column; justify-content:center; align-items:center; z-index:1000; transition: opacity 0.4s; }
+    #loading.hidden { opacity:0; pointer-events:none; }
+    .loader { width: 60px; height: 60px; border: 3px solid #333; border-top-color: #00d4ff; border-radius: 50%; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p { margin-top: 20px; color: #888; font-size: 14px; letter-spacing: 2px; }
+
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: rgba(0,0,0,0.3); }
+    ::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #00d4ff; }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <div id="canvas-container"></div>
+
+    <div id="loading">
+      <div class="loader"></div>
+      <p>Loading earthquake data...</p>
+    </div>
+
+    <div id="ui-overlay">
+      <div id="top-menu">
+        <div class="win-menubar">
+          <div class="menu-root" id="menu-controls-root">
+            <button class="menu-item" id="menu-controls-btn" title="Open controls menu">Controls</button>
+            <div class="menu-dropdown" id="menu-controls-dropdown">
+              <div class="menu-section">
+                <div class="menu-section-label">Session</div>
+                <div class="menu-row">
+                  <button class="toggle-btn" id="enable-controls" title="Enable controls on first run">Enable</button>
+                  <button class="toggle-btn" id="toggle-flip" title="Flip texture vertically">Flip V: ON</button>
+                </div>
+              </div>
+
+              <div class="menu-section">
+                <div class="menu-section-label">Map</div>
+                <div class="menu-row">
+                  <div id="map-toggle" class="compact">
+                    <button class="toggle-btn" data-map="satellite" title="Satellite view" disabled>Sat</button>
+                    <button class="toggle-btn" data-map="street" title="Street view" disabled>Str</button>
+                    <button class="toggle-btn" data-map="dark" title="Dark view" disabled>Dk</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="menu-section">
+                <div class="menu-section-label">Camera</div>
+                <div class="menu-row">
+                  <button class="toggle-btn" id="rotate-180" title="Rotate camera 180°">Rotate 180°</button>
+                  <button class="toggle-btn" id="equator-btn" title="Center equator (north up)">Equator</button>
+                </div>
+              </div>
+
+              <div class="menu-section" title="Adjust texture position to align borders">
+                <div class="menu-section-label">Texture Nudge</div>
+                <div class="menu-row">
+                  <button class="tex-btn small" id="tex-left" title="Nudge texture left">◀</button>
+                  <button class="tex-btn small" id="tex-right" title="Nudge texture right">▶</button>
+                  <button class="tex-btn small" id="tex-up" title="Nudge texture up">▲</button>
+                  <button class="tex-btn small" id="tex-down" title="Nudge texture down">▼</button>
+                  <button class="tex-btn" id="tex-reset" title="Reset texture position">Reset</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button class="menu-item" id="rotation-btn" disabled>Auto-Rotate: OFF</button>
+          <button class="menu-item" id="toggle-earthquakes" title="Show/hide recent earthquakes">Recent</button>
+          <button class="menu-item" id="toggle-help" title="Show/hide info panel">Help</button>
+        </div>
+      </div>
+
+      <div id="header">
+        <h1>Earthquake Monitor 3D</h1>
+        <div class="stats">
+          <div class="stat-item">
+            <div class="stat-value" id="total-count">-</div>
+            <div class="stat-label">Earthquakes (24h)</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value" id="max-magnitude">-</div>
+            <div class="stat-label">Max Magnitude</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value" id="last-update">-</div>
+            <div class="stat-label">Last Update</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="earthquake-panel">
+        <div id="panel-header"><h2>Recent Earthquakes</h2></div>
+        <div id="earthquake-list"></div>
+      </div>
+
+      <div id="legend">
+        <h3>Magnitude Scale</h3>
+        <div class="legend-item"><div class="legend-color" style="background:#4CAF50; color:#4CAF50"></div><span>2.5 - 3.9 (Weak)</span></div>
+        <div class="legend-item"><div class="legend-color" style="background:#FF9800; color:#FF9800"></div><span>4.0 - 5.9 (Moderate)</span></div>
+        <div class="legend-item"><div class="legend-color" style="background:#F44336; color:#F44336"></div><span>6.0 - 7.9 (Strong)</span></div>
+        <div class="legend-item"><div class="legend-color" style="background:#9C27B0; color:#9C27B0"></div><span>8.0+ (Extreme)</span></div>
+      </div>
+
+      <div id="info-panel">
+        <h3>Overview</h3>
+        <div class="controls-info">
+          <p>Use the top Windows-style <strong>Controls</strong> menu for map, camera and rotation options.</p>
+          <p style="margin-top:8px;"><span class="control-key">LMB</span> Rotate <span class="control-key">RMB</span> Pan <span class="control-key">Scroll</span> Zoom</p>
+          <p style="margin-top:8px; color:#999; font-size:11px;">Hover a country border to preview its name and chrome beam highlight.</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="tooltip">
+      <h3 id="tt-location">Location</h3>
+      <div class="tooltip-row"><span class="tooltip-label">Magnitude:</span><span class="tooltip-value" id="tt-magnitude">-</span></div>
+      <div class="tooltip-row"><span class="tooltip-label">Depth:</span><span class="tooltip-value" id="tt-depth">-</span></div>
+      <div class="tooltip-row"><span class="tooltip-label">Epicenter:</span><span class="tooltip-value" id="tt-coords">-</span></div>
+      <div class="tooltip-row"><span class="tooltip-label">Time:</span><span class="tooltip-value" id="tt-time">-</span></div>
+      <div class="tooltip-row"><span class="tooltip-label">Range:</span><span class="tooltip-value" id="tt-radius">-</span></div>
+    </div>
+
+    <div id="country-label"></div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/Pass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+
+  <script>
+    // --- Settings keys expected by Selenium tests ---
+    const STORAGE_KEYS = {
+      MAP_TYPE: 'eq_map_type',
+      AUTO_ROTATE: 'eq_auto_rotate',
+      TEXTURE_FLIP: 'eq_texture_flip',
+      TEXTURE_OFFSET: 'eq_texture_offset',
+      LAST_UPDATE: 'eq_last_update'
+    };
+
+    const CONFIG = {
+      earthRadius: 5,
+      rotationSpeed: 0.0005,
+      starCount: 15000
+    };
+
+    const MAG_COLORS = {
+      low: 0x4CAF50,
+      medium: 0xFF9800,
+      high: 0xF44336,
+      extreme: 0x9C27B0
+    };
+
+    const TEXTURE_SOURCES = {
+      satellite: {
+        level1: ['./textures/satellite_level1.jpg'],
+        level2: ['./textures/satellite_level2.jpg'],
+        level3: ['./textures/satellite_level3.jpg', './earth_8k.jpg']
+      },
+      street: {
+        level1: ['./textures/street_level1.jpg'],
+        level2: ['./textures/street_level2.jpg'],
+        level3: ['./textures/street_level3.jpg']
+      },
+      dark: {
+        level1: ['./textures/dark_level1.jpg'],
+        level2: ['./textures/dark_level2.jpg'],
+        level3: ['./textures/dark_level3.jpg']
+      }
+    };
+
+    // --- State ---
+    let scene, camera, renderer, controls, composer;
+    let earth, earthMesh, stars;
+    let starsMaterial;
+    let sunLight;
+    let earthquakes = [];
+    let earthquakeGroups = [];
+    let earthquakeVisualsById = new Map();
+    let previousEarthquakeIds = new Set();
+    let hasLoadedInitialEarthquakes = false;
+    let hoveredEarthquakeId = null;
+    let selectedEarthquakeId = null;
+    let countryBorders = [];
+    let hoveredCountry = null;
+    let lastCountryHoverCheck = 0;
+    let currentMapType = 'satellite';
+    let isAutoRotating = false;
+    let userRotationOffset = 0;
+    let userTiltX = 0;
+    let userTiltZ = 0;
+    let focusAnimation = null;
+    let lastFrameTime = performance.now();
+    let textureFlipV = true;
+    let textureOffset = { x: 0, y: 0 };
+    let currentTextureLevel = 1;
+
+    const WORLD_AXIS_NS = new THREE.Vector3(0, 1, 0);
+    const TMP_EARTH_POS = new THREE.Vector3();
+    const TMP_LABEL_WORLD = new THREE.Vector3();
+    const TMP_LABEL_NORMAL = new THREE.Vector3();
+    const TMP_CAMERA_DIR = new THREE.Vector3();
+
+    const textureLoader = new THREE.TextureLoader();
+    const textureCache = Object.create(null);
+
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    const epicenterTexture = (() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.35, 'rgba(255,255,255,0.95)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(canvas);
+    })();
+
+    function hideLoading() {
+      document.getElementById('loading').classList.add('hidden');
+    }
+
+    function magnitudeClass(m) {
+      return m < 4 ? 'low' : m < 6 ? 'medium' : m < 8 ? 'high' : 'extreme';
+    }
+
+    function magnitudeColor(m) {
+      const cls = magnitudeClass(m);
+      return MAG_COLORS[cls];
+    }
+
+    function hashCode(str) {
+      let h = 0;
+      for (let i = 0; i < str.length; i++) {
+        h = ((h << 5) - h) + str.charCodeAt(i);
+        h |= 0;
+      }
+      return Math.abs(h);
+    }
+
+    function colorVariantForQuake(eq, idx) {
+      const base = new THREE.Color(magnitudeColor(eq.properties.mag || 0));
+      const hsl = { h: 0, s: 0, l: 0 };
+      base.getHSL(hsl);
+      const seed = hashCode((eq.id || eq.properties.place || String(idx)) + ':' + String(eq.properties.mag || 0));
+      const offset = ((seed % 1000) / 1000) - 0.5;
+      hsl.h = (hsl.h + offset * 0.035 + 1) % 1;
+      hsl.s = THREE.MathUtils.clamp(hsl.s + offset * 0.08, 0.45, 1);
+      hsl.l = THREE.MathUtils.clamp(hsl.l + offset * 0.07, 0.32, 0.72);
+      return new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l);
+    }
+
+    function updatePanSensitivityByZoom() {
+      if (!camera || !controls) return;
+      const dist = camera.position.distanceTo(controls.target);
+      const t = THREE.MathUtils.clamp(
+        (dist - controls.minDistance) / (controls.maxDistance - controls.minDistance),
+        0,
+        1
+      );
+      controls.panSpeed = 0.12 + t * 1.08;
+    }
+
+    function latLonToVector3(lat, lon, radius) {
+      const phi = (90 - lat) * (Math.PI / 180);
+      const theta = (lon + 180) * (Math.PI / 180);
+      const x = -(radius * Math.sin(phi) * Math.cos(theta));
+      const z = (radius * Math.sin(phi) * Math.sin(theta));
+      const y = (radius * Math.cos(phi));
+      return new THREE.Vector3(x, y, z);
+    }
+
+    function estimateRadius(magnitude) {
+      if (magnitude < 3) return 50;
+      if (magnitude < 4) return 100;
+      if (magnitude < 5) return 300;
+      if (magnitude < 6) return 800;
+      if (magnitude < 7) return 2000;
+      if (magnitude < 8) return 5000;
+      return 10000;
+    }
+
+    function getDayOfYearUTC(d) {
+      const start = Date.UTC(d.getUTCFullYear(), 0, 1);
+      return Math.floor((d.getTime() - start) / 86400000) + 1;
+    }
+
+    function getSubsolarPointUTC(d) {
+      const day = getDayOfYearUTC(d);
+      const minutesUTC = d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60;
+      const gamma = 2 * Math.PI / 365 * (day - 1 + (minutesUTC - 720) / 1440);
+
+      const declRad =
+        0.006918 - 0.399912 * Math.cos(gamma) + 0.070257 * Math.sin(gamma)
+        - 0.006758 * Math.cos(2 * gamma) + 0.000907 * Math.sin(2 * gamma)
+        - 0.002697 * Math.cos(3 * gamma) + 0.00148 * Math.sin(3 * gamma);
+
+      const eqTimeMin = 229.18 * (
+        0.000075 + 0.001868 * Math.cos(gamma) - 0.032077 * Math.sin(gamma)
+        - 0.014615 * Math.cos(2 * gamma) - 0.040849 * Math.sin(2 * gamma)
+      );
+
+      const lon = normalizeLon((720 - (minutesUTC + eqTimeMin)) / 4);
+      return { lat: THREE.MathUtils.radToDeg(declRad), lon };
+    }
+
+    function updateRealTimeAstronomy(deltaSeconds) {
+      if (!earth) return;
+      if (isAutoRotating) {
+        userRotationOffset += CONFIG.rotationSpeed * 60 * deltaSeconds;
+      }
+
+      const now = new Date();
+      const unixSeconds = now.getTime() / 1000;
+      const SIDEREAL_DAY_SEC = 86164.0905;
+      const siderealAngle = ((unixSeconds % SIDEREAL_DAY_SEC) / SIDEREAL_DAY_SEC) * Math.PI * 2;
+      const baseY = -siderealAngle + userRotationOffset;
+
+      if (focusAnimation) {
+        const elapsed = performance.now() - focusAnimation.startTime;
+        const d1 = focusAnimation.centerDuration;
+        const d2 = focusAnimation.offsetDuration;
+        if (elapsed <= d1) {
+          const t = Math.min(1, elapsed / d1);
+          const ease = 1 - Math.pow(1 - t, 3);
+          earth.quaternion.copy(focusAnimation.startQuat).slerp(focusAnimation.centerQuat, ease);
+        } else {
+          const t2 = Math.min(1, (elapsed - d1) / d2);
+          const ease2 = 1 - Math.pow(1 - t2, 3);
+          earth.quaternion.copy(focusAnimation.centerQuat).slerp(focusAnimation.finalQuat, ease2);
+          if (t2 >= 1) {
+            const e = new THREE.Euler().setFromQuaternion(earth.quaternion, 'XYZ');
+            userRotationOffset = e.y - (-siderealAngle);
+            userTiltX = e.x;
+            userTiltZ = e.z;
+            focusAnimation = null;
+          }
+        }
+      } else {
+        earth.rotation.x = userTiltX;
+        earth.rotation.y = baseY;
+        earth.rotation.z = userTiltZ;
+      }
+
+      if (sunLight) {
+        const subsolar = getSubsolarPointUTC(now);
+        const sunDir = latLonToVector3(subsolar.lat, subsolar.lon, 85);
+        sunLight.position.copy(sunDir);
+      }
+    }
+
+    function densifyGeoRing(ring, maxStepDeg = 1.2) {
+      if (!Array.isArray(ring) || ring.length < 2) return ring || [];
+      const out = [];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        out.push(a);
+        const latA = a[1], lonA = a[0];
+        const latB = b[1], lonB = b[0];
+        let dLon = lonB - lonA;
+        if (dLon > 180) dLon -= 360;
+        if (dLon < -180) dLon += 360;
+        const dLat = latB - latA;
+        const dist = Math.max(Math.abs(dLon), Math.abs(dLat));
+        const steps = Math.floor(dist / maxStepDeg);
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          out.push([normalizeLon(lonA + dLon * t), latA + dLat * t]);
+        }
+      }
+      return out;
+    }
+
+    function createDashedDetectionRing(normal, center, globeRadius, rangeKm, color) {
+      const earthKm = 6371;
+      const clampedRange = THREE.MathUtils.clamp(rangeKm, 40, 7000);
+      const angle = THREE.MathUtils.clamp(clampedRange / earthKm, 0.01, Math.PI * 0.48);
+      const ringRadius = globeRadius * Math.sin(angle);
+      const segments = 140;
+
+      const helper = Math.abs(normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      const tangent = new THREE.Vector3().crossVectors(helper, normal).normalize();
+      const bitangent = new THREE.Vector3().crossVectors(normal, tangent).normalize();
+
+      const pts = [];
+      for (let i = 0; i <= segments; i++) {
+        const a = (i / segments) * Math.PI * 2;
+        const p = center.clone()
+          .addScaledVector(tangent, Math.cos(a) * ringRadius)
+          .addScaledVector(bitangent, Math.sin(a) * ringRadius)
+          .normalize()
+          .multiplyScalar(globeRadius * 1.0025);
+        pts.push(p);
+      }
+
+      const geometry = new THREE.BufferGeometry().setFromPoints(pts);
+      const material = new THREE.LineDashedMaterial({
+        color,
+        transparent: true,
+        opacity: 0.72,
+        dashSize: 0.055,
+        gapSize: 0.045,
+        scale: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const line = new THREE.Line(geometry, material);
+      line.computeLineDistances();
+      line.userData = { isDetectionRing: true, phase: Math.random() * Math.PI * 2 };
+      return line;
+    }
+
+    function normalizeLon(lon) {
+      let v = lon;
+      while (v > 180) v -= 360;
+      while (v < -180) v += 360;
+      return v;
+    }
+
+    function pointInRing(lon, lat, ring) {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i][0], yi = ring[i][1];
+        const xj = ring[j][0], yj = ring[j][1];
+        const intersects = ((yi > lat) !== (yj > lat)) &&
+          (lon < ((xj - xi) * (lat - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersects) inside = !inside;
+      }
+      return inside;
+    }
+
+    function pointInCountry(lon, lat, polygons) {
+      for (const poly of polygons) {
+        if (!poly.length) continue;
+        const outer = poly[0];
+        if (!pointInRing(lon, lat, outer)) continue;
+        let inHole = false;
+        for (let h = 1; h < poly.length; h++) {
+          if (pointInRing(lon, lat, poly[h])) {
+            inHole = true;
+            break;
+          }
+        }
+        if (!inHole) return true;
+      }
+      return false;
+    }
+
+    function countryDisplayName(feature) {
+      return feature.properties?.name || feature.properties?.admin || feature.properties?.iso_a3 || 'Unknown';
+    }
+
+    function computeCountryLabelPos(polygons) {
+      let bestOuter = null;
+      for (const poly of polygons) {
+        if (!poly || !poly.length || !poly[0] || poly[0].length < 3) continue;
+        if (!bestOuter || poly[0].length > bestOuter.length) bestOuter = poly[0];
+      }
+      if (!bestOuter) return new THREE.Vector3(0, CONFIG.earthRadius * 1.03, 0);
+
+      let latSum = 0;
+      let count = 0;
+      let lonSin = 0;
+      let lonCos = 0;
+      for (const [lon, lat] of bestOuter) {
+        const rad = THREE.MathUtils.degToRad(lon);
+        lonSin += Math.sin(rad);
+        lonCos += Math.cos(rad);
+        latSum += lat;
+        count++;
+      }
+
+      const avgLon = THREE.MathUtils.radToDeg(Math.atan2(lonSin, lonCos));
+      const avgLat = count ? (latSum / count) : 0;
+      return geoToSphereVector(avgLon, avgLat, CONFIG.earthRadius * 1.03);
+    }
+
+    function geoToSphereVector(lon, lat, radius) {
+      return latLonToVector3(lat, lon, radius);
+    }
+
+    function worldToLonLat(worldPoint) {
+      const local = earth.worldToLocal(worldPoint.clone()).normalize();
+      const lat = 90 - THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(local.y, -1, 1)));
+      const rawLon = THREE.MathUtils.radToDeg(Math.atan2(local.z, -local.x)) - 180;
+      const lon = normalizeLon(rawLon);
+      return { lon, lat };
+    }
+
+    function setHoveredCountry(country) {
+      const label = document.getElementById('country-label');
+      if (hoveredCountry === country) return;
+      if (hoveredCountry && hoveredCountry.glowLines) {
+        hoveredCountry.glowLines.forEach(line => {
+          line.visible = false;
+          line.material.opacity = 0;
+        });
+        hoveredCountry.beamLines.forEach(line => {
+          line.visible = false;
+          line.material.opacity = 0;
+        });
+      }
+      hoveredCountry = country;
+      if (hoveredCountry && hoveredCountry.glowLines) {
+        hoveredCountry.glowLines.forEach(line => {
+          line.visible = true;
+        });
+        hoveredCountry.beamLines.forEach(line => {
+          line.visible = true;
+        });
+        label.textContent = hoveredCountry.name;
+        label.classList.add('visible');
+      } else {
+        label.classList.remove('visible');
+      }
+    }
+
+    function updateCountryLabelScreenPosition() {
+      const label = document.getElementById('country-label');
+      if (!label || !hoveredCountry || !earth || !camera) {
+        if (label) label.classList.remove('visible');
+        return;
+      }
+
+      earth.getWorldPosition(TMP_EARTH_POS);
+      TMP_LABEL_WORLD.copy(hoveredCountry.labelPos);
+      earth.localToWorld(TMP_LABEL_WORLD);
+
+      TMP_LABEL_NORMAL.copy(TMP_LABEL_WORLD).sub(TMP_EARTH_POS).normalize();
+      TMP_CAMERA_DIR.copy(camera.position).sub(TMP_EARTH_POS).normalize();
+      const facing = TMP_LABEL_NORMAL.dot(TMP_CAMERA_DIR);
+      if (facing <= 0.08) {
+        label.classList.remove('visible');
+        return;
+      }
+
+      const projected = TMP_LABEL_WORLD.clone().project(camera);
+      if (projected.z > 1 || projected.z < -1) {
+        label.classList.remove('visible');
+        return;
+      }
+
+      const x = (projected.x * 0.5 + 0.5) * window.innerWidth;
+      const y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+      label.style.left = `${x}px`;
+      label.style.top = `${y}px`;
+      label.classList.add('visible');
+    }
+
+    function updateHoveredCountryByPoint(worldPoint) {
+      if (!earth || !countryBorders.length) return;
+      const { lon, lat } = worldToLonLat(worldPoint);
+      let hitCountry = null;
+      for (const country of countryBorders) {
+        if (pointInCountry(lon, lat, country.polygons)) {
+          hitCountry = country;
+          break;
+        }
+      }
+      setHoveredCountry(hitCountry);
+    }
+
+    function buildCountryLinesFromFeature(feature, baseGroup, glowGroup) {
+      const geom = feature.geometry;
+      if (!geom) return null;
+
+      const polygons = geom.type === 'Polygon'
+        ? [geom.coordinates]
+        : (geom.type === 'MultiPolygon' ? geom.coordinates : null);
+      if (!polygons) return null;
+
+      const baseLines = [];
+      const glowLines = [];
+      const baseMaterial = new THREE.LineBasicMaterial({
+        color: 0x2d6a9b,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false
+      });
+      const chromeMaterial = new THREE.LineBasicMaterial({
+        color: 0xd2dbe7,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false
+      });
+      const chromeEdgeMaterial = new THREE.LineBasicMaterial({
+        color: 0x8fd8ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const beamMaterial = new THREE.LineDashedMaterial({
+        color: 0xf5fbff,
+        transparent: true,
+        opacity: 0,
+        dashSize: 0.45,
+        gapSize: 1.5,
+        scale: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+
+      const radius = CONFIG.earthRadius * 1.004;
+      const beamLines = [];
+      for (const polygon of polygons) {
+        if (!polygon || !polygon.length) continue;
+        const outer = polygon[0];
+        if (!outer || outer.length < 3) continue;
+
+        const denseOuter = densifyGeoRing(outer, 0.7);
+        const pts = denseOuter.map(([lon, lat]) => geoToSphereVector(lon, lat, radius));
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        const line = new THREE.LineLoop(geo, baseMaterial);
+        baseGroup.add(line);
+        baseLines.push(line);
+
+        const glowGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const glowLine = new THREE.LineLoop(glowGeo, chromeMaterial.clone());
+        glowLine.visible = false;
+        glowGroup.add(glowLine);
+        glowLines.push(glowLine);
+
+        const edgeGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const edgeLine = new THREE.LineLoop(edgeGeo, chromeEdgeMaterial.clone());
+        edgeLine.visible = false;
+        glowGroup.add(edgeLine);
+        glowLines.push(edgeLine);
+
+        const beamGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const beamLine = new THREE.LineLoop(beamGeo, beamMaterial.clone());
+        beamLine.computeLineDistances();
+        beamLine.visible = false;
+        glowGroup.add(beamLine);
+        beamLines.push(beamLine);
+      }
+
+      if (!baseLines.length) return null;
+
+      return {
+        id: feature.id || feature.properties?.iso_a3 || feature.properties?.name || Math.random().toString(36).slice(2),
+        name: countryDisplayName(feature),
+        polygons,
+        labelPos: computeCountryLabelPos(polygons),
+        baseLines,
+        glowLines,
+        beamLines
+      };
+    }
+
+    async function loadCountryBorders() {
+      if (!earth) return;
+      const baseGroup = new THREE.Group();
+      const glowGroup = new THREE.Group();
+      earth.add(baseGroup);
+      earth.add(glowGroup);
+
+      try {
+        const res = await fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json', { cache: 'force-cache' });
+        const data = await res.json();
+        const features = Array.isArray(data.features) ? data.features : [];
+
+        countryBorders = [];
+        for (const feature of features) {
+          const country = buildCountryLinesFromFeature(feature, baseGroup, glowGroup);
+          if (country) countryBorders.push(country);
+        }
+      } catch (e) {
+        console.warn('Country border layer unavailable:', e);
+      }
+    }
+
+    function setTooltipVisible(v) {
+      const el = document.getElementById('tooltip');
+      el.classList.toggle('visible', v);
+    }
+
+    function setHoveredEarthquake(eq) {
+      const nextId = getEarthquakeId(eq);
+      if (hoveredEarthquakeId === nextId) return;
+
+      hoveredEarthquakeId = nextId;
+      earthquakeVisualsById.forEach((vis, id) => {
+        const active = id === hoveredEarthquakeId;
+        vis.group.userData.isHighlighted = active;
+      });
+    }
+
+    function getEarthquakeId(eq, idx = 0) {
+      if (!eq) return null;
+      return eq.id || `eq-${eq?.properties?.time || 0}-${eq?.properties?.place || 'unknown'}-${idx}`;
+    }
+
+    function syncSelectedEarthquakeUI() {
+      const items = document.querySelectorAll('#earthquake-list .earthquake-item');
+      items.forEach(item => {
+        item.classList.toggle('selected', item.dataset.eqId === selectedEarthquakeId);
+      });
+    }
+
+    function setSelectedEarthquake(eq, idx = 0) {
+      selectedEarthquakeId = getEarthquakeId(eq, idx);
+      earthquakeVisualsById.forEach((vis, id) => {
+        vis.group.userData.isSelected = (id === selectedEarthquakeId);
+      });
+      syncSelectedEarthquakeUI();
+    }
+
+    function focusEarthquake(eq, idx = 0) {
+      if (!eq) return;
+      setSelectedEarthquake(eq, idx);
+      flyToEarthquake(eq);
+    }
+
+    function showTooltip(e, eq) {
+      const props = eq.properties;
+      const coords = eq.geometry.coordinates;
+      document.getElementById('tt-location').textContent = props.place;
+      document.getElementById('tt-magnitude').textContent = props.mag.toFixed(1);
+      document.getElementById('tt-depth').textContent = coords[2].toFixed(1) + ' km';
+      document.getElementById('tt-coords').textContent = `${coords[1].toFixed(3)}°, ${coords[0].toFixed(3)}°`;
+      document.getElementById('tt-time').textContent = new Date(props.time).toLocaleString('en-US');
+      document.getElementById('tt-radius').textContent = `~${estimateRadius(props.mag)} km`;
+
+      const tt = document.getElementById('tooltip');
+      const x = e.clientX + 15;
+      const y = e.clientY + 15;
+      const rect = tt.getBoundingClientRect();
+      const finalX = x + rect.width > window.innerWidth ? x - rect.width - 30 : x;
+      const finalY = y + rect.height > window.innerHeight ? y - rect.height - 30 : y;
+      tt.style.left = finalX + 'px';
+      tt.style.top = finalY + 'px';
+      setTooltipVisible(true);
+    }
+
+    function hideTooltip() { setTooltipVisible(false); }
+
+    function getDesiredTextureLevel() {
+      const dist = camera.position.length();
+      if (dist < 12) return 3;
+      if (dist < 25) return 2;
+      return 1;
+    }
+
+    async function loadTextureLevel(mapType, level) {
+      const urls = TEXTURE_SOURCES[mapType]?.[`level${level}`];
+      if (!urls) throw new Error('No texture sources');
+
+      for (const url of urls) {
+        if (textureCache[url]) return textureCache[url];
+        try {
+          const tex = await new Promise((resolve, reject) => {
+            textureLoader.load(url, resolve, undefined, reject);
+          });
+          tex.encoding = THREE.sRGBEncoding;
+          tex.generateMipmaps = true;
+          try { tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); } catch (e) {}
+          textureCache[url] = tex;
+          return tex;
+        } catch {
+          // try next
+        }
+      }
+      throw new Error('All texture candidates failed');
+    }
+
+    function applyTexture(tex) {
+      if (!earthMesh) return;
+
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      if (textureFlipV) {
+        tex.repeat.y = -1;
+        tex.offset.y = 1 + textureOffset.y;
+      } else {
+        tex.repeat.y = 1;
+        tex.offset.y = textureOffset.y;
+      }
+      tex.offset.x = textureOffset.x;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+
+      earthMesh.material.map = tex;
+
+      const bm = earthMesh.material.bumpMap;
+      if (bm) {
+        bm.wrapS = THREE.RepeatWrapping;
+        bm.wrapT = THREE.RepeatWrapping;
+        if (textureFlipV) { bm.repeat.y = -1; bm.offset.y = 1; }
+        else { bm.repeat.y = 1; bm.offset.y = 0; }
+        bm.flipY = false;
+        bm.needsUpdate = true;
+      }
+
+      earthMesh.material.needsUpdate = true;
+    }
+
+    function changeMapTexture(mapType) {
+      currentMapType = mapType;
+      const desired = getDesiredTextureLevel();
+      currentTextureLevel = desired;
+
+      loadTextureLevel(mapType, desired)
+        .then(applyTexture)
+        .catch(() => loadTextureLevel(mapType, 1).then(applyTexture).catch(()=>{}));
+
+      if (desired < 3) {
+        loadTextureLevel(mapType, Math.min(3, desired + 1)).catch(()=>{});
+      }
+
+      document.querySelectorAll('#map-toggle .toggle-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.map === mapType);
+      });
+
+      localStorage.setItem(STORAGE_KEYS.MAP_TYPE, currentMapType);
+    }
+
+    function checkCameraDistance() {
+      const desired = getDesiredTextureLevel();
+      if (desired !== currentTextureLevel) {
+        currentTextureLevel = desired;
+        changeMapTexture(currentMapType);
+      }
+    }
+
+    function sampleEarthquakeData() {
+      const now = Date.now();
+      const pts = [
+        { mag: 6.2, place: 'Near Tokyo, Japan', lon: 140.0, lat: 35.7, depth: 20 },
+        { mag: 5.3, place: 'Chile Coast', lon: -72.0, lat: -34.2, depth: 35 },
+        { mag: 4.7, place: 'California, USA', lon: -120.5, lat: 36.3, depth: 12 },
+        { mag: 7.1, place: 'Indonesia Region', lon: 122.5, lat: -3.8, depth: 25 },
+        { mag: 3.2, place: 'Greece', lon: 22.9, lat: 39.1, depth: 10 },
+        { mag: 4.1, place: 'Turkey', lon: 35.2, lat: 39.0, depth: 15 },
+        { mag: 5.9, place: 'Alaska, USA', lon: -149.5, lat: 61.2, depth: 40 },
+        { mag: 6.8, place: 'New Zealand', lon: 176.0, lat: -38.7, depth: 30 },
+        { mag: 4.3, place: 'Italy', lon: 12.4, lat: 42.5, depth: 8 },
+        { mag: 5.1, place: 'Mexico', lon: -99.1, lat: 19.4, depth: 18 },
+        { mag: 3.8, place: 'Norway', lon: 8.5, lat: 60.4, depth: 5 },
+        { mag: 4.9, place: 'Iran', lon: 53.7, lat: 32.3, depth: 22 },
+        { mag: 6.0, place: 'Philippines', lon: 124.0, lat: 11.2, depth: 28 }
+      ];
+      return pts.map((p, idx) => ({
+        id: `sample-${idx}`,
+        properties: { mag: p.mag, place: p.place, time: now - idx * 3600000 },
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat, p.depth] },
+        type: 'Feature'
+      }));
+    }
+
+    async function fetchEarthquakes() {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 8000);
+      try {
+        const end = new Date();
+        const start = new Date(end.getTime() - 7 * 60 * 1000);
+        const startIso = start.toISOString();
+        const endIso = end.toISOString();
+        const url = `https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time&starttime=${encodeURIComponent(startIso)}&endtime=${encodeURIComponent(endIso)}`;
+
+        const response = await fetch(url, {
+          signal: controller.signal,
+          cache: 'no-store'
+        });
+        const data = await response.json();
+        earthquakes = (data.features || []).filter(eq => (eq?.properties?.mag ?? 0) >= 2.5);
+        if (earthquakes.length === 0) {
+          earthquakes = sampleEarthquakeData();
+        }
+        localStorage.setItem(STORAGE_KEYS.LAST_UPDATE, Date.now().toString());
+
+        const currentIds = new Set(earthquakes.map(eq => eq.id).filter(Boolean));
+        if (hasLoadedInitialEarthquakes) {
+          const newlyDetected = earthquakes
+            .filter(eq => eq.id && !previousEarthquakeIds.has(eq.id))
+            .sort((a, b) => (b.properties?.time ?? 0) - (a.properties?.time ?? 0));
+
+          if (newlyDetected.length > 0) {
+            const newest = newlyDetected[0];
+            if (isAutoRotating) {
+              isAutoRotating = false;
+              const btn = document.getElementById('rotation-btn');
+              if (btn) {
+                btn.textContent = 'Auto-Rotate: OFF';
+                btn.classList.remove('active');
+              }
+              localStorage.setItem(STORAGE_KEYS.AUTO_ROTATE, 'false');
+            }
+            setTimeout(() => focusEarthquake(newest), 250);
+          }
+        }
+
+        previousEarthquakeIds = currentIds;
+        hasLoadedInitialEarthquakes = true;
+      } catch (e) {
+        earthquakes = sampleEarthquakeData();
+      } finally {
+        clearTimeout(t);
+      }
+      updateEarthquakeVisuals();
+      updateUI();
+      hideLoading();
+    }
+
+    function clearEarthquakeVisuals() {
+      earthquakeGroups.forEach(g => earth.remove(g));
+      earthquakeGroups = [];
+      earthquakeVisualsById.clear();
+      hoveredEarthquakeId = null;
+    }
+
+    function updateEarthquakeVisuals() {
+      if (!earth) return;
+      clearEarthquakeVisuals();
+
+      for (let i = 0; i < earthquakes.length; i++) {
+        const eq = earthquakes[i];
+        const mag = eq.properties.mag;
+        if (mag < 2.5) continue;
+
+        const [lon, lat] = eq.geometry.coordinates;
+        const surfacePos = latLonToVector3(lat, lon, CONFIG.earthRadius);
+        const normal = surfacePos.clone().normalize();
+        const color = colorVariantForQuake(eq, i);
+        const dotSize = THREE.MathUtils.clamp((0.11 + mag * 0.02) * 0.7, 0.084, 0.21);
+        const dotPos = normal.clone().multiplyScalar(CONFIG.earthRadius * 1.004);
+
+        const core = new THREE.Mesh(
+          new THREE.CircleGeometry(dotSize, 28),
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.94,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        core.position.copy(dotPos);
+        core.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+        core.userData = { earthquake: eq, isEpicenterDot: true, phase: Math.random() * Math.PI * 2 };
+
+        const halo = new THREE.Mesh(
+          new THREE.RingGeometry(dotSize * 1.05, dotSize * 1.7, 40),
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.38,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        halo.position.copy(dotPos.clone().multiplyScalar(1.0004));
+        halo.quaternion.copy(core.quaternion);
+        halo.userData = { isEpicenterHalo: true, phase: Math.random() * Math.PI * 2 };
+
+        const rangeKm = estimateRadius(mag);
+        const ring = createDashedDetectionRing(normal, surfacePos.clone().normalize(), CONFIG.earthRadius, rangeKm, color);
+        const ring2 = createDashedDetectionRing(normal, surfacePos.clone().normalize(), CONFIG.earthRadius, rangeKm * 1.22, color.clone().offsetHSL(0.01, -0.06, 0.04));
+        ring2.userData.phase += 1.2;
+
+        const group = new THREE.Group();
+        const eqId = getEarthquakeId(eq, i);
+        group.userData = { eqId, isHighlighted: false, isSelected: eqId === selectedEarthquakeId };
+        core.userData.eqId = eqId;
+        halo.userData.eqId = eqId;
+        ring.userData.eqId = eqId;
+        ring2.userData.eqId = eqId;
+        group.add(halo);
+        group.add(core);
+        group.add(ring);
+        group.add(ring2);
+        earth.add(group);
+        earthquakeGroups.push(group);
+        earthquakeVisualsById.set(eqId, { group, core, halo, rings: [ring, ring2] });
+      }
+
+      syncSelectedEarthquakeUI();
+    }
+
+    function updateUI() {
+      document.getElementById('total-count').textContent = earthquakes.length;
+      const max = Math.max(...earthquakes.map(e => e.properties.mag || 0));
+      document.getElementById('max-magnitude').textContent = Number.isFinite(max) ? max.toFixed(1) : '0.0';
+      document.getElementById('last-update').textContent = new Date().toLocaleTimeString('en-US');
+
+      const list = document.getElementById('earthquake-list');
+      list.innerHTML = '';
+
+      const sorted = [...earthquakes]
+        .filter(eq => (eq.properties.mag ?? 0) >= 2.5)
+        .sort((a, b) => (b.properties.mag ?? 0) - (a.properties.mag ?? 0))
+        .slice(0, 12);
+
+      for (const eq of sorted) {
+        const mag = eq.properties.mag;
+        const place = eq.properties.place;
+        const time = new Date(eq.properties.time).toLocaleString('en-US');
+        const cls = magnitudeClass(mag);
+
+        const item = document.createElement('div');
+        item.className = 'earthquake-item';
+        item.dataset.eqId = getEarthquakeId(eq);
+        item.innerHTML = `
+          <span class="eq-magnitude ${cls}">${mag.toFixed(1)}</span>
+          <div class="eq-location" title="${place}">${place}</div>
+          <div class="eq-time">${time}</div>
+        `;
+
+        item.addEventListener('click', () => focusEarthquake(eq));
+        list.appendChild(item);
+      }
+
+      syncSelectedEarthquakeUI();
+    }
+
+    function flyToEarthquake(eq) {
+      if (!earth) return;
+      const [lon, lat] = eq.geometry.coordinates;
+
+      const eqLocal = latLonToVector3(lat, lon, 1).normalize();
+      const eqWorld = eqLocal.clone().applyQuaternion(earth.quaternion);
+      const targetDirCenter = camera.position.clone().normalize();
+      const centerDelta = new THREE.Quaternion().setFromUnitVectors(eqWorld, targetDirCenter);
+
+      const verticalNudge = lat >= 0 ? 0.085 : -0.085;
+      const targetDirOffset = targetDirCenter.clone().add(new THREE.Vector3(0, verticalNudge, 0)).normalize();
+
+      const startQuat = earth.quaternion.clone();
+      const centerQuat = centerDelta.clone().multiply(startQuat);
+
+      const eqWorldCentered = eqLocal.clone().applyQuaternion(centerQuat);
+      const offsetDelta = new THREE.Quaternion().setFromUnitVectors(eqWorldCentered, targetDirOffset);
+      const finalQuat = offsetDelta.clone().multiply(centerQuat);
+
+      focusAnimation = {
+        startQuat,
+        centerQuat,
+        finalQuat,
+        centerDuration: 900,
+        offsetDuration: 450,
+        startTime: performance.now()
+      };
+    }
+
+    function onMouseMove(e) {
+      mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+      raycaster.setFromCamera(mouse, camera);
+      const markerMeshes = [];
+      for (const g of earthquakeGroups) {
+        for (const ch of g.children) {
+          if (ch.userData && ch.userData.earthquake) markerMeshes.push(ch);
+        }
+      }
+
+      const hits = raycaster.intersectObjects(markerMeshes, true);
+      if (hits.length > 0) {
+        const hoveredEq = hits[0].object.userData.earthquake;
+        showTooltip(e, hoveredEq);
+        setHoveredEarthquake(hoveredEq);
+        document.body.style.cursor = 'pointer';
+      } else {
+        hideTooltip();
+        setHoveredEarthquake(null);
+        document.body.style.cursor = 'default';
+      }
+
+      if (earthMesh && performance.now() - lastCountryHoverCheck > 90) {
+        lastCountryHoverCheck = performance.now();
+        const earthHit = raycaster.intersectObject(earthMesh, true);
+        if (earthHit.length > 0) {
+          updateHoveredCountryByPoint(earthHit[0].point);
+        } else {
+          setHoveredCountry(null);
+        }
+      }
+    }
+
+    function onMouseClick() {
+      raycaster.setFromCamera(mouse, camera);
+      const markerMeshes = [];
+      for (const g of earthquakeGroups) {
+        for (const ch of g.children) {
+          if (ch.userData && ch.userData.earthquake) markerMeshes.push(ch);
+        }
+      }
+
+      const hits = raycaster.intersectObjects(markerMeshes);
+      if (hits.length > 0) {
+        focusEarthquake(hits[0].object.userData.earthquake);
+      }
+    }
+
+    function setupScene() {
+      scene = new THREE.Scene();
+
+      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 8, 18);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.9;
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+      composer = new THREE.EffectComposer(renderer);
+      composer.addPass(new THREE.RenderPass(scene, camera));
+      composer.addPass(new THREE.UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.32, 0.7, 0.35
+      ));
+
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.07;
+      controls.minDistance = 5.5;
+      controls.maxDistance = 40;
+      controls.minPolarAngle = 0.1;
+      controls.maxPolarAngle = Math.PI - 0.1;
+      controls.target.set(0, 0, 0);
+      updatePanSensitivityByZoom();
+
+      scene.add(new THREE.AmbientLight(0x2f2f2f));
+      sunLight = new THREE.DirectionalLight(0xffffff, 1.1);
+      sunLight.position.set(50, 30, 50);
+      scene.add(sunLight);
+      const back = new THREE.DirectionalLight(0x0a2240, 0.5);
+      back.position.set(-50, -30, -50);
+      scene.add(back);
+
+      // stars (calm realistic, inspired by backup)
+      {
+        const geo = new THREE.BufferGeometry();
+        const verts = [];
+        const cols = [];
+        const sizes = [];
+        for (let i = 0; i < CONFIG.starCount; i++) {
+          const x = (Math.random() - 0.5) * 420;
+          const y = (Math.random() - 0.5) * 420;
+          const z = (Math.random() - 0.5) * 420;
+          const dist = Math.sqrt(x*x + y*y + z*z);
+          if (dist < 20) continue;
+          verts.push(x, y, z);
+          const c = Math.random();
+          const r = c < 0.3 ? 0.82 : (c < 0.72 ? 1.0 : 1.0);
+          const g = c < 0.3 ? 0.9 : (c < 0.72 ? 1.0 : 0.94);
+          const b = c < 0.3 ? 1.0 : (c < 0.72 ? 1.0 : 0.82);
+          cols.push(r, g, b);
+          sizes.push(0.9 + Math.random() * 1.8);
+        }
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+        geo.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+        starsMaterial = new THREE.PointsMaterial({
+          size: 0.14,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.82,
+          sizeAttenuation: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        });
+        stars = new THREE.Points(geo, starsMaterial);
+        scene.add(stars);
+      }
+
+      // earth
+      {
+        const geo = new THREE.SphereGeometry(CONFIG.earthRadius, 128, 128);
+        const bump = textureLoader.load('earth-topology.png');
+        const mat = new THREE.MeshPhongMaterial({ map: null, bumpMap: bump, bumpScale: 0.045, specular: new THREE.Color(0x1a1a1a), shininess: 3 });
+        earthMesh = new THREE.Mesh(geo, mat);
+        earth = new THREE.Group();
+        earth.add(earthMesh);
+        scene.add(earth);
+      }
+
+      // atmosphere
+      {
+        const geo = new THREE.SphereGeometry(CONFIG.earthRadius * 1.02, 64, 64);
+        const mat = new THREE.ShaderMaterial({
+          transparent: true,
+          side: THREE.BackSide,
+          blending: THREE.AdditiveBlending,
+          vertexShader: 'varying vec3 vNormal; void main(){ vNormal = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+          fragmentShader: 'varying vec3 vNormal; void main(){ float i = pow(0.65 - dot(vNormal, vec3(0,0,1.0)), 4.0); gl_FragColor = vec4(0.18,0.50,1.0,1.0) * i; }'
+        });
+        scene.add(new THREE.Mesh(geo, mat));
+      }
+
+      changeMapTexture(currentMapType);
+      updateRealTimeAstronomy(0);
+    }
+
+    function onResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const now = performance.now();
+      const delta = Math.min((now - lastFrameTime) / 1000, 0.05);
+      lastFrameTime = now;
+
+      updateRealTimeAstronomy(delta);
+
+      const time = performance.now() * 0.001;
+
+      if (stars) {
+        stars.rotation.y += 0.000025;
+      }
+
+      // ring pulses
+      for (const g of earthquakeGroups) {
+        const isHighlighted = !!g.userData?.isHighlighted;
+        const isSelected = !!g.userData?.isSelected;
+        const isAccented = isHighlighted || isSelected;
+        for (const ch of g.children) {
+          if (ch.userData && ch.userData.isEpicenterDot) {
+            const glow = 0.82 + Math.sin(time * 4.2 + ch.userData.phase) * 0.18;
+            ch.material.opacity = THREE.MathUtils.clamp(glow, 0.56, 0.98);
+            const s = isAccented ? (isSelected ? 1.46 : 1.35) : 1;
+            ch.scale.setScalar(s);
+          } else if (ch.userData && ch.userData.isEpicenterHalo) {
+            const pulse = 0.28 + Math.sin(time * 3.6 + ch.userData.phase) * 0.14;
+            const boost = isAccented ? (isSelected ? 1.9 : 1.6) : 1;
+            ch.material.opacity = THREE.MathUtils.clamp(pulse * boost, 0.12, 0.72);
+            const s = (1.0 + Math.sin(time * 2.1 + ch.userData.phase) * 0.08) * (isAccented ? (isSelected ? 1.26 : 1.18) : 1);
+            ch.scale.set(s, s, s);
+          } else if (ch.userData && ch.userData.isDetectionRing) {
+            const baseOpacity = 0.4 + Math.sin(time * 2.4 + ch.userData.phase) * 0.2;
+            const mul = isAccented ? (isSelected ? 2.0 : 1.7) : 1;
+            ch.material.opacity = THREE.MathUtils.clamp(baseOpacity * mul, 0.18, 0.95);
+            ch.material.dashOffset = -(time * (isAccented ? (isSelected ? 2.0 : 1.6) : 1.1) + ch.userData.phase * 0.35);
+          }
+        }
+      }
+
+      if (hoveredCountry && hoveredCountry.glowLines) {
+        const pulse = 0.24 + Math.sin(time * 4.8) * 0.12;
+        hoveredCountry.glowLines.forEach(line => {
+          line.material.opacity = pulse;
+        });
+        hoveredCountry.beamLines.forEach((line, idx) => {
+          line.material.opacity = 0.72;
+          line.material.dashOffset = -(time * 1.8 + idx * 0.22);
+        });
+      }
+
+      updateCountryLabelScreenPosition();
+
+      updatePanSensitivityByZoom();
+      controls.update();
+      composer.render();
+    }
+
+    function restoreSettingsToUI() {
+      // texture flip
+      const savedFlip = localStorage.getItem(STORAGE_KEYS.TEXTURE_FLIP);
+      if (savedFlip !== null) {
+        textureFlipV = savedFlip === 'true';
+      }
+      document.getElementById('toggle-flip').textContent = `Flip V: ${textureFlipV ? 'ON' : 'OFF'}`;
+
+      // texture offset
+      const savedOffset = localStorage.getItem(STORAGE_KEYS.TEXTURE_OFFSET);
+      if (savedOffset) {
+        try { textureOffset = JSON.parse(savedOffset); } catch {}
+      }
+
+      // map type
+      const savedMap = localStorage.getItem(STORAGE_KEYS.MAP_TYPE);
+      if (savedMap) {
+        currentMapType = savedMap;
+        document.querySelectorAll('#map-toggle .toggle-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.map === savedMap);
+          btn.removeAttribute('disabled');
+        });
+      }
+
+      // rotation
+      const savedRot = localStorage.getItem(STORAGE_KEYS.AUTO_ROTATE);
+      if (savedRot !== null) {
+        isAutoRotating = savedRot === 'true';
+        const btn = document.getElementById('rotation-btn');
+        btn.textContent = isAutoRotating ? 'Auto-Rotate: ON' : 'Auto-Rotate: OFF';
+        btn.classList.toggle('active', isAutoRotating);
+        btn.removeAttribute('disabled');
+      }
+    }
+
+    function bindUI() {
+      // windows-style menu dropdown
+      {
+        const menuRoot = document.getElementById('menu-controls-root');
+        const trigger = document.getElementById('menu-controls-btn');
+        const dropdown = document.getElementById('menu-controls-dropdown');
+
+        const closeMenu = () => menuRoot.classList.remove('open');
+
+        trigger.addEventListener('click', (e) => {
+          e.stopPropagation();
+          menuRoot.classList.toggle('open');
+        });
+
+        dropdown.addEventListener('click', (e) => e.stopPropagation());
+        menuRoot.addEventListener('mouseleave', () => {
+          if (!menuRoot.matches(':hover')) closeMenu();
+        });
+
+        document.addEventListener('click', () => closeMenu());
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') closeMenu();
+        });
+      }
+
+      // map buttons
+      document.querySelectorAll('#map-toggle .toggle-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mapType = btn.dataset.map;
+          if (!mapType) return;
+          // In headless/no-WebGL mode we still want settings/UI to update without crashing.
+          if (!renderer || !earthMesh || !camera) {
+            currentMapType = mapType;
+            localStorage.setItem(STORAGE_KEYS.MAP_TYPE, currentMapType);
+            document.querySelectorAll('#map-toggle .toggle-btn').forEach(b => {
+              b.classList.toggle('active', b.dataset.map === currentMapType);
+            });
+            return;
+          }
+          changeMapTexture(mapType);
+        });
+      });
+
+      document.getElementById('rotation-btn').addEventListener('click', (e) => {
+        const el = e.currentTarget;
+        if (el.hasAttribute('disabled')) return;
+        isAutoRotating = !isAutoRotating;
+        el.textContent = isAutoRotating ? 'Auto-Rotate: ON' : 'Auto-Rotate: OFF';
+        el.classList.toggle('active', isAutoRotating);
+        localStorage.setItem(STORAGE_KEYS.AUTO_ROTATE, isAutoRotating.toString());
+      });
+
+      document.getElementById('enable-controls').addEventListener('click', (e) => {
+        // enable + persist defaults
+        if (!localStorage.getItem(STORAGE_KEYS.MAP_TYPE)) {
+          localStorage.setItem(STORAGE_KEYS.MAP_TYPE, currentMapType);
+        }
+        if (localStorage.getItem(STORAGE_KEYS.AUTO_ROTATE) === null) {
+          localStorage.setItem(STORAGE_KEYS.AUTO_ROTATE, 'false');
+        }
+        restoreSettingsToUI();
+        document.querySelectorAll('#map-toggle .toggle-btn').forEach(b => b.removeAttribute('disabled'));
+        const rotBtn = document.getElementById('rotation-btn');
+        rotBtn.removeAttribute('disabled');
+
+        const el = e.currentTarget;
+        el.classList.add('active');
+        el.textContent = 'Enabled';
+        setTimeout(() => { el.classList.remove('active'); el.textContent = 'Enable'; }, 1200);
+      });
+
+      document.getElementById('toggle-help').addEventListener('click', () => {
+        const panel = document.getElementById('info-panel');
+        panel.style.display = (getComputedStyle(panel).display === 'none') ? 'block' : 'none';
+      });
+
+      document.getElementById('toggle-earthquakes').addEventListener('click', () => {
+        const panel = document.getElementById('earthquake-panel');
+        panel.style.display = (getComputedStyle(panel).display === 'none') ? 'flex' : 'none';
+      });
+
+      document.getElementById('toggle-flip').addEventListener('click', () => {
+        textureFlipV = !textureFlipV;
+        localStorage.setItem(STORAGE_KEYS.TEXTURE_FLIP, textureFlipV.toString());
+        document.getElementById('toggle-flip').textContent = `Flip V: ${textureFlipV ? 'ON' : 'OFF'}`;
+        changeMapTexture(currentMapType);
+      });
+
+      const NUDGE = 0.01;
+      document.getElementById('tex-left').addEventListener('click', () => { textureOffset.x -= NUDGE; localStorage.setItem(STORAGE_KEYS.TEXTURE_OFFSET, JSON.stringify(textureOffset)); changeMapTexture(currentMapType); });
+      document.getElementById('tex-right').addEventListener('click', () => { textureOffset.x += NUDGE; localStorage.setItem(STORAGE_KEYS.TEXTURE_OFFSET, JSON.stringify(textureOffset)); changeMapTexture(currentMapType); });
+      document.getElementById('tex-up').addEventListener('click', () => { textureOffset.y += NUDGE; localStorage.setItem(STORAGE_KEYS.TEXTURE_OFFSET, JSON.stringify(textureOffset)); changeMapTexture(currentMapType); });
+      document.getElementById('tex-down').addEventListener('click', () => { textureOffset.y -= NUDGE; localStorage.setItem(STORAGE_KEYS.TEXTURE_OFFSET, JSON.stringify(textureOffset)); changeMapTexture(currentMapType); });
+      document.getElementById('tex-reset').addEventListener('click', () => { textureOffset = {x:0,y:0}; textureFlipV = true; localStorage.setItem(STORAGE_KEYS.TEXTURE_OFFSET, JSON.stringify(textureOffset)); localStorage.setItem(STORAGE_KEYS.TEXTURE_FLIP, 'true'); document.getElementById('toggle-flip').textContent = 'Flip V: ON'; changeMapTexture(currentMapType); });
+
+      document.getElementById('rotate-180').addEventListener('click', () => {
+        if (!camera || !controls) return;
+        const sph = new THREE.Spherical().setFromVector3(camera.position.clone());
+        sph.theta += Math.PI;
+        camera.position.setFromSpherical(sph);
+        camera.lookAt(controls.target);
+      });
+
+      document.getElementById('equator-btn').addEventListener('click', () => {
+        if (!camera || !controls || !earth) return;
+        const dist = camera.position.length();
+        camera.position.set(0, 0, dist);
+        earth.rotation.x = 0;
+        earth.rotation.z = 0;
+        controls.target.set(0,0,0);
+      });
+    }
+
+    // --- Boot ---
+    restoreSettingsToUI();
+    bindUI();
+
+    let webglOk = true;
+    try {
+      setupScene();
+      loadCountryBorders();
+    } catch (e) {
+      webglOk = false;
+      console.warn('WebGL init failed; running in UI-only mode.', e);
+      // Ensure overlay doesn't block tests/UI
+      hideLoading();
+    }
+
+    // ensure loader never blocks tests forever
+    setTimeout(hideLoading, 2000);
+
+    fetchEarthquakes();
+    setInterval(fetchEarthquakes, 300000);
+
+    if (webglOk) {
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('click', onMouseClick);
+      window.addEventListener('resize', onResize);
+      setInterval(checkCameraDistance, 500);
+      animate();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "earthquakes-selenium-tests",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "http-server -c-1 -p 8080",
+    "test:selenium": "mocha tests/selenium.test.js --timeout 60000"
+  },
+  "devDependencies": {
+    "selenium-webdriver": "^4.11.0",
+    "http-server": "^14.1.1",
+    "mocha": "^10.2.0"
+  }
+}
